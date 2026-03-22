@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2026 財務 KPI 領航員</title>
+    
+    <!-- 引入 Tailwind CSS 進行美化 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 引入 Chart.js 繪製圖表 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- 引入 PapaParse 解析 Google Sheets CSV (改用 unpkg 來源) -->
+    <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
+    
+    <!-- 引入 Lucide 圖標 -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        .loading-overlay {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(255, 255, 255, 0.9);
+            display: flex; justify-content: center; align-items: center;
+            z-index: 50; flex-direction: column; transition: opacity 0.5s;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen p-4 md:p-8">
+
+    <!-- 載入中畫面 -->
+    <div id="loading" class="loading-overlay">
+        <i data-lucide="loader-2" class="w-10 h-10 text-blue-600 animate-spin mb-4"></i>
+        <p class="text-slate-600 font-medium">正在從 Google Sheets 載入最新財務數據...</p>
+    </div>
+
+    <div class="max-w-6xl mx-auto space-y-6 hidden" id="dashboard-content">
+        <!-- Header -->
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div>
+                <h1 class="text-3xl font-bold text-slate-800">2026 財務 KPI 領航員</h1>
+                <p class="text-slate-500 flex items-center gap-2 mt-1">
+                    <i data-lucide="refresh-cw" class="w-4 h-4"></i> 
+                    資料同步來源：Google Sheets
+                </p>
+            </div>
+            <a href="https://docs.google.com/spreadsheets/d/1p7zvxzGVmoAW2TMrbf3vdMyWPiVi_Ksa3whRtabEA2I/edit?usp=sharing" 
+               target="_blank"
+               class="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg transition-all shadow-md active:scale-95">
+                <i data-lucide="external-link" class="w-4 h-4"></i>
+                前往編輯 Google Sheets
+            </a>
+        </div>
+
+        <!-- Stats Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center gap-4">
+                <div class="bg-blue-100 p-3 rounded-full text-blue-600"><i data-lucide="trending-up"></i></div>
+                <div>
+                    <p class="text-sm text-slate-500">年度累計投資 KPI</p>
+                    <p class="text-2xl font-bold" id="kpi-invest">$0</p>
+                </div>
+            </div>
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center gap-4">
+                <div class="bg-emerald-100 p-3 rounded-full text-emerald-600"><i data-lucide="plane"></i></div>
+                <div>
+                    <p class="text-sm text-slate-500">年度旅遊基金 KPI</p>
+                    <p class="text-2xl font-bold" id="kpi-travel">$0</p>
+                </div>
+            </div>
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex items-center gap-4">
+                <div class="bg-purple-100 p-3 rounded-full text-purple-600"><i data-lucide="wallet"></i></div>
+                <div>
+                    <p class="text-sm text-slate-500">平均儲蓄率 (含旅遊)</p>
+                    <p class="text-2xl font-bold" id="kpi-rate">0%</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Charts Section -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Cumulative Growth Chart -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                <h3 class="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <i data-lucide="trending-up" class="w-5 h-5 text-blue-500"></i>
+                    資產成長曲線 (累計投入)
+                </h3>
+                <div class="h-64 relative">
+                    <canvas id="lineChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Monthly Savings Rate Chart -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                <h3 class="text-lg font-semibold mb-4 flex items-center gap-2">
+                    <i data-lucide="wallet" class="w-5 h-5 text-purple-500"></i>
+                    每月儲蓄率分析 (%)
+                </h3>
+                <div class="h-64 relative">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Data Table -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+            <div class="p-6 border-b border-slate-50 bg-slate-50/50">
+                <h3 class="font-semibold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="table" class="w-5 h-5 text-slate-500"></i>
+                    即時數據明細
+                </h3>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-50 text-slate-500 uppercase text-xs font-semibold">
+                        <tr>
+                            <th class="px-6 py-4">月份</th>
+                            <th class="px-6 py-4">總收入</th>
+                            <th class="px-6 py-4">生活(固定)</th>
+                            <th class="px-6 py-4">隨意花費</th>
+                            <th class="px-6 py-4 text-blue-600 font-bold">核心投資</th>
+                            <th class="px-6 py-4 text-emerald-600 font-bold">旅行專戶</th>
+                            <th class="px-6 py-4 text-purple-600 font-bold">儲蓄率</th>
+                            <th class="px-6 py-4">備註</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100" id="table-body">
+                        <!-- 動態填充資料 -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 初始化 Lucide 圖標
+        lucide.createIcons();
+
+        // 你的 Google Sheets ID
+        const SHEET_ID = '1p7zvxzGVmoAW2TMrbf3vdMyWPiVi_Ksa3whRtabEA2I';
+        
+        // 使用 gviz API 以便更穩定抓取 CSV (如同 Vue 範例)
+        const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv`;
+
+        // 格式化金錢數字
+        const formatMoney = (num) => '$' + num.toLocaleString('en-US');
+
+        // 安全轉換數字 (處理可能帶有逗號或字串的數字)
+        const parseNumber = (str) => {
+            if (!str) return 0;
+            return Number(str.toString().replace(/[^0-9.-]+/g,""));
+        };
+
+        // 顯示錯誤訊息的函式
+        function showError(msg, debugInfo = '') {
+            console.error('Debug Info:', debugInfo);
+            const loadingDiv = document.getElementById('loading');
+            loadingDiv.innerHTML = `
+                <div class="text-red-500 mb-4">
+                    <i data-lucide="alert-circle" class="w-12 h-12 mx-auto"></i>
+                </div>
+                <h2 class="text-xl font-bold text-slate-800 mb-2">無法載入資料</h2>
+                <p class="text-slate-600 text-sm max-w-md text-center leading-relaxed">${msg}</p>
+                <div class="mt-4 p-3 bg-gray-100 rounded text-left text-xs font-mono text-gray-600 max-w-md overflow-auto max-h-40">
+                    <b>Debug Info:</b><br>${debugInfo || '無'}</div>
+                <br><br>
+                <span class="text-blue-600 font-semibold bg-blue-50 p-3 rounded-lg block mt-2 text-left shadow-sm">
+                    💡 <b>溫馨提示：</b>如果您目前在 AI 聊天室的預覽畫面中看到此錯誤，這是正常的瀏覽器安全機制 (CORS 阻擋外部連線)。<br><br>
+                    👉 <b>解法：請將此程式碼複製並存成 <code>.html</code> 檔案，在您自己的電腦用瀏覽器打開即可正常運作！</b>
+                </span>
+            `;
+            lucide.createIcons();
+        }
+
+        // 透過 fetch 非同步載入 Google Sheets
+        async function fetchGoogleSheets() {
+            const debugLogs = [];
+            try {
+                // 檢查 Papa 是否載入成功
+                if (typeof Papa === 'undefined') {
+                    throw new Error("系統錯誤: CSV 解析工具 (PapaParse) 載入失敗，請檢查網路連線。");
+                }
+                debugLogs.push('✅ PapaParse 載入成功');
+
+                debugLogs.push(`🌐 正在連線: ${CSV_URL.substring(0, 60)}...`);
+                const res = await fetch(CSV_URL);
+                debugLogs.push(`📡 HTTP Status: ${res.status} ${res.statusText}`);
+                
+                if (!res.ok) {
+                    throw new Error(`HTTP 錯誤 ${res.status}: 無法連接 Google Sheet，請確認 ID 正確並已開啟共用。`);
+                }
+
+                const text = await res.text();
+                debugLogs.push(`📄 收到資料長度: ${text.length} bytes`);
+
+                // 檢查是否返回 HTML (代表權限錯誤或被阻擋)
+                if (text.includes("<!DOCTYPE") || text.includes("<html")) {
+                    debugLogs.push('❌ 回應內容為 HTML，可能是權限錯誤');
+                    throw new Error("權限不足：請將試算表共用權限設為「知道連結的任何人」皆可檢視。");
+                }
+
+                // 檢查是否為空
+                if (text.trim().length === 0) {
+                    debugLogs.push('❌ 回應內容為空');
+                    throw new Error("Google Sheet 回傳空內容，請確認試算表有資料。");
+                }
+
+                debugLogs.push('✅ CSV 格式驗證通過，開始解析...');
+
+                // 使用 PapaParse 解析取得的文字資料
+                Papa.parse(text, {
+                    header: false,
+                    skipEmptyLines: true,
+                    complete: function(results) {
+                        debugLogs.push(`✅ PapaParse 解析完成，共 ${results.data.length} 列`);
+                        
+                        // 排除標題列 (第一列) 與無效列
+                        const rawRows = results.data.filter((row, index) => index > 0 && row.length >= 6 && row[0].trim() !== "");
+                        debugLogs.push(`📊 有效資料列: ${rawRows.length} 列 (排除標題和空列)`);
+                        
+                        if(rawRows.length === 0) {
+                            debugLogs.push('❌ 找不到有效資料列');
+                            showError("已讀取到表單，但找不到資料列，請確認 A1 欄位開始是否有資料。", debugLogs.join('<br>'));
+                            return;
+                        }
+                        
+                        // 顯示第一筆資料供 debug
+                        if (rawRows.length > 0) {
+                            debugLogs.push(`📝 第一筆資料: [${rawRows[0].join(', ')}]`);
+                        }
+                        
+                        processData(rawRows);
+                    },
+                    error: function(err) {
+                        debugLogs.push(`❌ PapaParse 錯誤: ${err.message}`);
+                        console.error("PapaParse Error:", err);
+                        showError("解析 CSV 失敗: " + err.message, debugLogs.join('<br>'));
+                    }
+                });
+
+            } catch (e) {
+                debugLogs.push(`❌ 錯誤: ${e.message}`);
+                console.error("Fetch Error:", e);
+                showError(e.message || "發生未知錯誤", debugLogs.join('<br>'));
+            }
+        }
+
+        function processData(rows) {
+            let cumInvest = 0;
+            let cumTravel = 0;
+            let totalRateSum = 0;
+            const processedData = [];
+
+            const tableBody = document.getElementById('table-body');
+            tableBody.innerHTML = '';
+
+            rows.forEach((row, index) => {
+                // 根據 Google Sheets 的欄位順序解析
+                const month = row[0];
+                const income = parseNumber(row[1]);
+                const life = parseNumber(row[2]);
+                const spare = parseNumber(row[3]);
+                const invest = parseNumber(row[4]);
+                const travel = parseNumber(row[5]);
+                // 若備註欄位有值則抓取，否則留空 (Google 產出的 CSV 欄位可能變動)
+                const note = row.length > 6 ? (row[9] || row[6] || row[row.length - 1] || '') : ''; 
+
+                // 重新計算確保精確
+                cumInvest += invest;
+                cumTravel += travel;
+                const savingsRate = income > 0 ? ((invest + travel) / income * 100) : 0;
+                totalRateSum += savingsRate;
+
+                processedData.push({
+                    month, income, life, spare, invest, travel,
+                    cumInvest, cumTravel, 
+                    savingsRate: savingsRate.toFixed(1)
+                });
+
+                // 建立表格行
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-slate-50 transition-colors';
+                tr.innerHTML = `
+                    <td class="px-6 py-4 font-medium">${month}</td>
+                    <td class="px-6 py-4">${formatMoney(income)}</td>
+                    <td class="px-6 py-4 text-slate-400">${formatMoney(life)}</td>
+                    <td class="px-6 py-4 text-slate-400">${formatMoney(spare)}</td>
+                    <td class="px-6 py-4 font-semibold text-blue-600">${formatMoney(invest)}</td>
+                    <td class="px-6 py-4 font-semibold text-emerald-600">${formatMoney(travel)}</td>
+                    <td class="px-6 py-4 font-semibold text-purple-600">${savingsRate.toFixed(1)}%</td>
+                    <td class="px-6 py-4 text-xs text-slate-400 italic">${note !== '0' && note !== 0 ? note : ''}</td>
+                `;
+                tableBody.appendChild(tr);
+            });
+
+            // 更新頂部 KPI
+            if(processedData.length > 0) {
+                const lastData = processedData[processedData.length - 1];
+                document.getElementById('kpi-invest').innerText = formatMoney(lastData.cumInvest);
+                document.getElementById('kpi-travel').innerText = formatMoney(lastData.cumTravel);
+                document.getElementById('kpi-rate').innerText = (totalRateSum / processedData.length).toFixed(1) + '%';
+            }
+
+            // 繪製圖表
+            renderCharts(processedData);
+
+            // 隱藏載入中，顯示內容
+            document.getElementById('loading').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('dashboard-content').classList.remove('hidden');
+            }, 500);
+        }
+
+        function renderCharts(data) {
+            const labels = data.map(d => d.month);
+            const cumInvestData = data.map(d => d.cumInvest);
+            const cumTravelData = data.map(d => d.cumTravel);
+            const savingsRateData = data.map(d => parseFloat(d.savingsRate));
+
+            // Chart.js 全局設定
+            Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+            Chart.defaults.color = '#64748b';
+
+            // 1. 資產成長折線圖
+            const ctxLine = document.getElementById('lineChart').getContext('2d');
+            new Chart(ctxLine, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: '核心投資累計 ($)',
+                            data: cumInvestData,
+                            borderColor: '#2563eb', // blue-600
+                            backgroundColor: 'rgba(37, 99, 235, 0.1)',
+                            borderWidth: 3,
+                            pointBackgroundColor: '#2563eb',
+                            pointRadius: 4,
+                            pointHoverRadius: 6,
+                            tension: 0.3,
+                            fill: true
+                        },
+                        {
+                            label: '旅遊基金累計 ($)',
+                            data: cumTravelData,
+                            borderColor: '#10b981', // emerald-500
+                            borderWidth: 2,
+                            borderDash: [5, 5],
+                            pointBackgroundColor: '#10b981',
+                            pointRadius: 3,
+                            tension: 0.3
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { position: 'top', labels: { usePointStyle: true, boxWidth: 8 } },
+                        tooltip: {
+                            backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                            titleColor: '#1e293b',
+                            bodyColor: '#334155',
+                            borderColor: '#e2e8f0',
+                            borderWidth: 1,
+                            padding: 10,
+                            boxPadding: 4,
+                            callbacks: {
+                                label: function(context) {
+                                    return context.dataset.label + ': ' + formatMoney(context.parsed.y);
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { grid: { display: false } },
+                        y: { grid: { color: '#f1f5f9' }, beginAtZero: true, ticks: { callback: value => '$' + value.toLocaleString() } }
+                    }
+                }
+            });
+
+            // 2. 儲蓄率長條圖
+            const ctxBar = document.getElementById('barChart').getContext('2d');
+            new Chart(ctxBar, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: '儲蓄率 (%)',
+                        data: savingsRateData,
+                        backgroundColor: savingsRateData.map(rate => rate > 60 ? '#8b5cf6' : '#c084fc'), // 超過 60% 用深紫色
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                            titleColor: '#1e293b',
+                            bodyColor: '#334155',
+                            borderColor: '#e2e8f0',
+                            borderWidth: 1,
+                            callbacks: {
+                                label: function(context) { return '儲蓄率: ' + context.parsed.y + '%'; }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { grid: { display: false } },
+                        y: { 
+                            grid: { color: '#f1f5f9' }, 
+                            beginAtZero: true, 
+                            max: 100,
+                            ticks: { callback: value => value + '%' }
+                        }
+                    }
+                }
+            });
+        }
+
+        // 啟動應用
+        fetchGoogleSheets();
+    </script>
+</body>
+</html>
